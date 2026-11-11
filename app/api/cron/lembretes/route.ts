@@ -1,6 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { hojeNaCasa } from "@/lib/agenda/dias";
+import { linkDaMensalidade } from "@/lib/clube/link";
+import { moedaCentavos } from "@/lib/formato";
+import { infinitepayLigado } from "@/lib/payments/infinitepay";
 import { clienteServico } from "@/lib/supabase/servidor";
+
+/** "2026-11-13" daqui a `n` dias, no calendário da casa. */
+function diaDaCasa(n: number) {
+  const d = new Date(`${hojeNaCasa()}T12:00:00-03:00`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const primeiroNome = (nome?: string | null) => (nome ?? "").trim().split(/\s+/)[0] ?? "";
+const um = <T,>(v: T | T[] | null): T | null => (Array.isArray(v) ? (v[0] ?? null) : v);
 
 /**
  * Enfileira os lembretes do dia e marca as mensalidades vencidas.
@@ -99,7 +112,113 @@ export async function GET(requisicao: NextRequest) {
     }
   }
 
+  // O clube perto de vencer e quem sumiu há um mês (10/11, Rafael): vão para a
+  // mesma fila, e o robô do WhatsApp do Johny manda (Desktop/johny-disparo).
+  const site = (process.env.SITE_URL ?? "").replace(/\/$/, "");
+  for (const casa of casas ?? []) {
+    enfileirados += await clubeVencendo(supabase, casa.id);
+    if (site) enfileirados += await retornoDeUmMes(supabase, casa.id, `${site}/agendar`);
+  }
+
   const { data: vencidas } = await supabase.rpc("vencer_assinaturas");
 
   return NextResponse.json({ enfileirados, vencidas: vencidas ?? 0 });
+}
+
+type Supabase = ReturnType<typeof clienteServico>;
+
+/** Três dias antes do fim do ciclo, um aviso por assinatura e por ciclo. */
+async function clubeVencendo(supabase: Supabase, casaId: string) {
+  const vence = diaDaCasa(3);
+  const { data: casa } = await supabase.from("barbershops").select("pix_key").eq("id", casaId).single();
+  const { data: lista } = await supabase
+    .from("subscriptions")
+    .select("id, client_id, ciclo_fim, preco_centavos, clients(nome, telefone)")
+    .eq("barbershop_id", casaId)
+    .eq("status", "ativa")
+    .eq("ciclo_fim", vence);
+
+  let n = 0;
+  for (const s of lista ?? []) {
+    const { count } = await supabase
+      .from("notifications")
+      .select("id", { count: "exact", head: true })
+      .eq("template", "mensalidade_vencendo")
+      .eq("destino", "cliente")
+      .eq("payload->>assinatura", s.id)
+      .eq("payload->>ciclo", s.ciclo_fim);
+    if (count) continue;
+
+    const cliente = um(s.clients as never) as { nome: string; telefone: string } | null;
+    if (!cliente?.telefone) continue;
+    const [, mes, dia] = String(s.ciclo_fim).split("-");
+    await supabase.from("notifications").insert({
+      barbershop_id: casaId,
+      destino: "cliente",
+      template: "mensalidade_vencendo",
+      telefone: cliente.telefone,
+      payload: {
+        assinatura: s.id,
+        ciclo: s.ciclo_fim,
+        cliente: primeiroNome(cliente.nome),
+        quando: `dia ${dia}/${mes}`,
+        valor: moedaCentavos(s.preco_centavos as number),
+        pix: casa?.pix_key ?? "",
+        ...(infinitepayLigado() ? { link: linkDaMensalidade(s.client_id as string) } : {}),
+      },
+    });
+    n++;
+  }
+  return n;
+}
+
+/**
+ * "Já faz 30 dias do seu último corte": quem cortou há 30 dias, não é do clube
+ * (o assinante vem quando quer) e não tem horário marcado. Um aviso a cada 25
+ * dias no máximo, para não virar cobrança.
+ */
+async function retornoDeUmMes(supabase: Supabase, casaId: string, link: string) {
+  const dia = diaDaCasa(-30);
+  const { data: clientes } = await supabase
+    .from("clients")
+    .select("id, nome, telefone")
+    .eq("barbershop_id", casaId)
+    .gte("ultimo_corte_em", `${dia}T00:00:00-03:00`)
+    .lt("ultimo_corte_em", `${diaDaCasa(-29)}T00:00:00-03:00`);
+
+  let n = 0;
+  for (const c of clientes ?? []) {
+    if (!c.telefone) continue;
+    const { count: clube } = await supabase
+      .from("subscriptions")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", c.id)
+      .eq("status", "ativa");
+    if (clube) continue;
+    const { count: marcado } = await supabase
+      .from("appointments")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", c.id)
+      .in("status", ["confirmado", "pendente_pagamento"])
+      .gte("inicio", new Date().toISOString());
+    if (marcado) continue;
+    const desde = new Date(Date.now() - 25 * 86400000).toISOString();
+    const { count: avisado } = await supabase
+      .from("notifications")
+      .select("id", { count: "exact", head: true })
+      .eq("template", "retorno")
+      .eq("payload->>cliente_id", c.id)
+      .gte("criado_em", desde);
+    if (avisado) continue;
+
+    await supabase.from("notifications").insert({
+      barbershop_id: casaId,
+      destino: "cliente",
+      template: "retorno",
+      telefone: c.telefone,
+      payload: { cliente_id: c.id, cliente: primeiroNome(c.nome), link },
+    });
+    n++;
+  }
+  return n;
 }
