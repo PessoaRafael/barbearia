@@ -14,7 +14,6 @@ export const CASA = {
    * o Johny tem na cabeça é o de cadeiras ocupadas ao longo dos anos.
    */
   atendimentos: "+10.000",
-  linkAgendamento: "johnybarbearia.com.br/agendar",
   instagram: "https://www.instagram.com/barbeariajohny/",
   /** Só dígitos, com o 55 na frente: serve para o wa.me. */
   whatsapp: "5584999835180",

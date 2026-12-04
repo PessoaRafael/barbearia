@@ -617,6 +617,9 @@ async function AbaServicos({ escopo }: { escopo: Escopo }) {
 
 async function AbaFila({ escopo }: { escopo: Escopo }) {
   const fila = await filaDeEspera(escopo);
+  // O johnybarbearia.com.br nunca foi registrado: o link com ele não abria
+  // no celular do cliente. Vai o endereço de verdade do site.
+  const site = (process.env.SITE_URL ?? "").replace(/\/$/, "");
 
   return (
     <Cartao titulo={`Fila de espera · ${fila.length}`}>
@@ -648,7 +651,7 @@ async function AbaFila({ escopo }: { escopo: Escopo }) {
                 texto={textoDe("vaga_liberada", {
                   cliente: f.nome.split(" ")[0],
                   quando: f.data,
-                  link: "johnybarbearia.com.br/agendar",
+                  link: `${site}/agendar`,
                 })}
               />
             </li>

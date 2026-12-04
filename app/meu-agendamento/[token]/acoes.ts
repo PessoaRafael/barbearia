@@ -220,6 +220,7 @@ async function avisarFila(barbeariaId: string, inicio: string) {
     day: "2-digit",
   }).format(new Date(inicio));
 
+  const site = (process.env.SITE_URL ?? "").replace(/\/$/, "");
   const supabase = clienteServico();
   const { data: esperando } = await supabase
     .from("waitlist")
@@ -242,7 +243,8 @@ async function avisarFila(barbeariaId: string, inicio: string) {
       dados: {
         cliente: (cliente as { nome: string }).nome.split(" ")[0],
         quando: dia.split("-").reverse().slice(0, 2).join("/"),
-        link: "johnybarbearia.com.br/agendar",
+        // O johnybarbearia.com.br nunca foi registrado e não abria.
+        link: `${site}/agendar`,
       },
     });
 

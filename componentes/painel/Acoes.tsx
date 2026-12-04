@@ -340,7 +340,7 @@ export function GerarChave({
           <BotaoCopiar valor={chave} rotulo="Copiar chave" destaque />
           <a
             href={`https://wa.me/?text=${encodeURIComponent(
-              `Sua chave de acesso da Johny Barbearia: ${chave}\nEntre em johnybarbearia.com.br/entrar`,
+              `Sua chave de acesso da Johny Barbearia: ${chave}\nEntre em ${window.location.origin}/entrar`,
             )}`}
             target="_blank"
             rel="noreferrer"
